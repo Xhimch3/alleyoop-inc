@@ -555,7 +555,7 @@ def sync_euroleague(args, db):
             hw = g["home_score"] > g["away_score"]
             w, l = (g["home"], g["away"]) if hw else (g["away"], g["home"])
             ws, ls = (g["home_score"], g["away_score"]) if hw else (g["away_score"], g["home_score"])
-            body = "%s e fitoi ndeshjen e javës së %d-të të Evroligës ndaj %s me rezultat %d:%d%s." % (
+            body = "%s e fitoi ndeshjen e javës së %d-të të Euroligës ndaj %s me rezultat %d:%d%s." % (
                 w, g["round"], l, ws, ls, (", në " + g["venue"]) if g["venue"] else "")
             news.append({"id": "result-" + gid, "league": "euroleague", "auto": True, "breaking": False,
                          "title": "%s fiton %d:%d ndaj %s" % (w, ws, ls, l), "body": body,
