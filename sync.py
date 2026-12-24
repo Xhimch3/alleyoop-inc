@@ -277,6 +277,68 @@ def norm_existing(rows):
 
 _CACHE = {}
 
+# --- Stedimo Supabase protok (egress): lista utakmica se ne vuce iz baze na svakih 10 s ---
+_EXIST = {}        # liga -> (vreme_ucitavanja, redovi)
+_LAST_SENT = {}    # kljuc -> (vreme, potpis) poslednjeg upisa tabele
+
+
+def get_existing(db, league):
+    """Utakmice iz baze, uz kes (10 min). Posle upisa se kes dopunjuje, pa nema ponovnog preuzimanja."""
+    if not db:
+        return []
+    hit = _EXIST.get(league)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    rows = norm_existing(db.get("games?league=eq.%s&select=*&limit=2000" % league))
+    _EXIST[league] = (time.time(), rows)
+    return rows
+
+
+def remember_games(league, rows):
+    hit = _EXIST.get(league)
+    if not hit or not rows:
+        return
+    by_id = {e.get("id"): e for e in hit[1]}
+    for r in rows:
+        e = by_id.get(r["id"])
+        if e is None:
+            e = {}
+            hit[1].append(e)
+            by_id[r["id"]] = e
+        e.update(r)
+        e["starts_at_norm"] = r.get("starts_at")
+
+
+def upsert_if_changed(db, table, rows, conflict, key, force_every=1800):
+    """Ne upisuje istu tabelu iznova (svaki upis salje 'realtime' poruku svim posetiocima)."""
+    if not rows:
+        return
+    sig = json.dumps(rows, sort_keys=True, default=str)
+    last = _LAST_SENT.get(key)
+    if last and last[1] == sig and time.time() - last[0] < force_every:
+        return
+    db.upsert(table, rows, conflict)
+    _LAST_SENT[key] = (time.time(), sig)
+
+
+def next_delay(base):
+    """Brzo (base s) samo dok je utakmica uzivo ili uskoro pocinje; inace svaka 2 minuta."""
+    now = datetime.now(timezone.utc)
+    for _lg, (_ts, rows) in _EXIST.items():
+        for e in rows:
+            st = e.get("status")
+            if st == "live":
+                return base
+            sn = e.get("starts_at_norm")
+            if sn and st != "final":
+                try:
+                    d = (datetime.strptime(sn, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) - now).total_seconds()
+                except Exception:
+                    continue
+                if -4 * 3600 < d < 25 * 60:
+                    return base
+    return max(base, 120)
+
 
 def fetch(url, ttl=0):
     """ttl>0: ponovo koristi odgovor do ttl sekundi (da ne opterecujemo sajtove kad radimo cesto)."""
@@ -297,7 +359,7 @@ def sync_kosovo(args, db):
     if len(games) < 4 or len(standings) < 4:
         raise RuntimeError("Stranica FBK izgleda drugacije nego pre (nadjeno %d utakmica, %d redova tabele). "
                            "Nista nije upisano." % (len(games), len(standings)))
-    existing = norm_existing(db.get("games?league=eq.superliga&select=*&limit=2000") if db else [])
+    existing = get_existing(db, "superliga")
     rows, news = plan_games(games, existing)
     try:
         lrows, lnews = live_updates(games, existing, probe=args.probe)
@@ -318,8 +380,9 @@ def sync_kosovo(args, db):
             print("  VEST", n["title"])
         return
     db.upsert("games", rows, "id")
+    remember_games("superliga", rows)
     db.upsert("news", news, "id")
-    db.upsert("standings", standings, "league,team")
+    upsert_if_changed(db, "standings", standings, "league,team", "st-superliga")
 
 
 # ---------------------------------------------------------------- Evroliga
@@ -527,7 +590,7 @@ def sync_euroleague(args, db):
                                                       "uzivo" if lv["live"] else "zavrsena"))
     if len(games) < 100:
         raise RuntimeError("API Evrolige vratio %d utakmica (ocekivano oko 306). Nista nije upisano." % len(games))
-    existing = norm_existing(db.get("games?league=eq.euroleague&select=*&limit=2000") if db else [])
+    existing = get_existing(db, "euroleague")
     by_key = {(e["home"], e["away"]): e for e in existing}
     now = datetime.now(timezone.utc)
     rows, news = [], []
@@ -577,8 +640,9 @@ def sync_euroleague(args, db):
         for r in rows:
             r.pop("clock", None)
         db.upsert("games", rows, "id")
+    remember_games("euroleague", rows)
     db.upsert("news", news, "id")
-    db.upsert("standings", standings, "league,team")
+    upsert_if_changed(db, "standings", standings, "league,team", "st-euroleague")
 
 
 def run_once(args, db):
@@ -608,8 +672,11 @@ def main():
         db = Supa(url, key)
     end = time.time() + args.loop
     errs = run_once(args, db)
-    while args.loop and time.time() + args.every < end:
-        time.sleep(args.every)
+    while args.loop:
+        delay = next_delay(args.every)
+        if time.time() + delay >= end:
+            break
+        time.sleep(delay)
         errs += run_once(args, db)
     sys.exit(1 if errs else 0)
 
