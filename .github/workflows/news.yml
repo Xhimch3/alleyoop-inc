@@ -1,0 +1,29 @@
+name: Redaksia automatike (lajme)
+
+on:
+  schedule:
+    - cron: "17 * * * *"      # rezervë; Cloudflare e nis gjithashtu çdo orë
+  workflow_dispatch:
+
+concurrency:
+  group: news
+  cancel-in-progress: false
+
+jobs:
+  news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Shkruaj lajmet e reja
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EXTRA_FEEDS: ${{ vars.EXTRA_FEEDS }}   # opsionale: RSS shtesë, të ndara me presje
+        run: python news_bot.py
