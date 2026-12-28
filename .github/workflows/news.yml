@@ -26,4 +26,4 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           EXTRA_FEEDS: ${{ vars.EXTRA_FEEDS }}   # opsionale: RSS shtesë, të ndara me presje
-        run: python news_bot.py
+        run: python -u news_bot.py
