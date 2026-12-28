@@ -34,8 +34,6 @@ FEEDS = [
     ("Gazeta Express", ["https://www.gazetaexpress.com/sport/feed/", "https://www.gazetaexpress.com/feed/"]),
     ("Indeksonline", ["https://indeksonline.net/category/sport/feed/", "https://indeksonline.net/feed/"]),
     ("Klan Kosova", ["https://klankosova.tv/category/sport/feed/", "https://klankosova.tv/feed/"]),
-    ("KTV", ["https://www.ktv.al/category/sport/feed/", "https://www.ktv.al/feed/"]),
-    ("Basketbolli.com", ["https://www.basketbolli.com/rss", "https://www.basketbolli.com/feed"]),
     ("EuroLeague", ["https://www.euroleaguebasketball.net/rss/"]),
 ]
 FEEDS_EXTRA = [x for x in os.environ.get("EXTRA_FEEDS", "").split(",") if x.strip()]
@@ -70,7 +68,7 @@ class Supa:
 
 
 # ---------------- RSS ----------------
-def http(url, timeout=25, accept="*/*"):
+def http(url, timeout=12, accept="*/*"):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept, "Accept-Language": "sq,en;q=0.8"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         raw = r.read()
@@ -150,7 +148,7 @@ def collect(max_age_h):
     return out
 
 
-ONLY_BASKET = {"Asistionline", "Basketbolli.com", "EuroLeague"}   # portale vetëm për basketboll: s'kërkojmë fjalë kyçe
+ONLY_BASKET = {"Asistionline", "EuroLeague"}   # portale vetëm për basketboll: s'kërkojmë fjalë kyçe
 
 
 def relevant(it):
@@ -240,11 +238,11 @@ def call_gemini(item, text, recent_titles, key):
     body = {"systemInstruction": {"parts": [{"text": SYSTEM}]},
             "contents": [{"role": "user", "parts": [{"text": user}]}],
             "generationConfig": {"temperature": 0.5, "maxOutputTokens": 2000, "responseMimeType": "application/json"}}
-    models = [m for m in [os.environ.get("GEMINI_MODEL"), "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"] if m]
+    models = [m for m in [os.environ.get("GEMINI_MODEL"), "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest", "gemini-flash-lite-latest"] if m]
     last = None
     for model in models:
         url = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s" % (model, key)
-        for attempt in range(3):
+        for attempt in range(4):
             req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={"content-type": "application/json"})
             try:
                 with urllib.request.urlopen(req, timeout=90) as r:
@@ -252,10 +250,11 @@ def call_gemini(item, text, recent_titles, key):
                 parts = resp["candidates"][0]["content"]["parts"]
                 return parse_json("".join(p.get("text", "") for p in parts))
             except urllib.error.HTTPError as e:
-                last = "Gemini %s %s %s" % (model, e.code, e.read().decode()[:200])
-                if e.code in (429, 500, 503):
-                    time.sleep(8 * (attempt + 1)); continue
-                break          # 404/400: provo modelin tjetër
+                last = "Gemini %s %s %s" % (model, e.code, re.sub(r"\s+", " ", e.read().decode())[:140])
+                print("      [%s] gabim %s (provë %d)" % (model, e.code, attempt + 1))
+                if e.code in (500, 503) and attempt < 3:
+                    time.sleep(10 * (attempt + 1)); continue
+                break          # 404/400/429: provo modelin tjetër
             except (KeyError, IndexError, ValueError) as e:
                 last = "Gemini përgjigje e pavlefshme: %s" % e; break
             except Exception as e:
@@ -320,7 +319,7 @@ def run(args):
     cand = [it for it in items if h(it["link"]) not in seen and relevant(it)]
     print("Artikuj gjithsej: %d, relevantë të rinj: %d" % (len(items), len(cand)))
     cand.sort(key=lambda it: (-score(it), -(it["date"].timestamp() if it["date"] else 0)))
-    published = 0
+    published = 0; fails = 0
     for it in cand:
         if published >= max_new:
             print("Kufiri MAX_NEW arritur; pjesa tjetër vazhdon në ekzekutimin e radhës."); break
@@ -331,7 +330,11 @@ def run(args):
         try:
             d = call_gemini(it, text, recent, gkey) if gkey else call_claude(it, text, recent, akey, model)
         except Exception as e:
-            print("    GABIM Claude: %s" % str(e)[:200]); continue
+            print("    GABIM modeli: %s" % str(e)[:200]); fails += 1
+            if fails >= 3:
+                print("Tri dështime radhazi; ndalem. Do provohet në orën e ardhshme."); break
+            continue
+        fails = 0
         if not valid(d):
             print("    përgjigje e pavlefshme, kalohet (do provohet sërish)."); continue
         sid = h(it["link"])
