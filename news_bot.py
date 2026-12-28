@@ -347,7 +347,7 @@ def run(args):
             if db: db.insert("news_seen", [{"id": sid, "url": it["link"], "source": it["source"], "title": it["title"], "status": "similar"}], "id")
             continue
         row = {"id": "bot-" + sid, "league": d["league"], "title": d["title"].strip(), "body": d["body"].strip(),
-               "breaking": False, "auto": False, "src": "Burimi: " + it["source"], "src_url": it["link"],
+               "breaking": True, "auto": False, "src": "Burimi: " + it["source"], "src_url": it["link"],
                "social": (d.get("social") or "").strip()[:400], "photo_hint": (d.get("photo") or "").strip()[:200],
                "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
         print("    PUBLIKUAR: %s | %s" % (row["league"], row["title"]))
