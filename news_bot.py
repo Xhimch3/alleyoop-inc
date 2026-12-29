@@ -23,6 +23,11 @@ try:
     from bs4 import BeautifulSoup
 except Exception:
     BeautifulSoup = None
+try:
+    from cover import make_cover
+except Exception:
+    make_cover = None
+LEAGUE_LABEL = {"superliga": "Superliga e Kosovës", "euroleague": "Euroliga", "nba": "NBA", "fiba": "FIBA", "tjera": "Basketboll"}
 
 UA = "Mozilla/5.0 (compatible; AlleyoopNewsBot/1.0; +https://alleyoopks.online)"
 
@@ -61,6 +66,14 @@ class Supa:
 
     def get(self, path):
         return self._req("GET", path)
+
+    def upload(self, bucket, path, data, ctype="image/jpeg"):
+        req = urllib.request.Request("%s/storage/v1/object/%s/%s" % (self.url, bucket, path), data=data, method="POST",
+                                     headers={"apikey": self.key, "Authorization": "Bearer " + self.key,
+                                              "Content-Type": ctype, "x-upsert": "true"})
+        with urllib.request.urlopen(req, timeout=40) as r:
+            r.read()
+        return "%s/storage/v1/object/public/%s/%s" % (self.url, bucket, path)
 
     def insert(self, table, rows, conflict=None):
         p = table + ("?on_conflict=" + conflict if conflict else "")
@@ -350,6 +363,15 @@ def run(args):
                "breaking": True, "auto": False, "src": "Burimi: " + it["source"], "src_url": it["link"],
                "social": (d.get("social") or "").strip()[:400], "photo_hint": (d.get("photo") or "").strip()[:200],
                "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if make_cover:
+            try:
+                jpg = make_cover(row["title"], LEAGUE_LABEL.get(row["league"], ""), row["league"] == "superliga")
+                if jpg and db:
+                    row["img"] = db.upload("news-images", "bot-%s.jpg" % sid, jpg)
+                elif jpg:
+                    print("    (foto e krijuar, %d KB)" % (len(jpg) // 1024))
+            except Exception as e:
+                print("    foto nuk u ngarkua (vazhdon pa foto): %s" % str(e)[:120])
         print("    PUBLIKUAR: %s | %s" % (row["league"], row["title"]))
         if db:
             db.insert("news", [row], "id")
